@@ -1,6 +1,14 @@
 <script>
   import { store } from '../data/store.js';
-  import { minutesToPx, MINUTES_PER_DAY, HOURS, clamp, isToday } from '../lib/time.js';
+  import {
+    minutesToPx,
+    MINUTES_PER_DAY,
+    HOURS,
+    clamp,
+    isToday,
+    formatDuration,
+  } from '../lib/time.js';
+  import { entryDurationMin } from '../lib/entries.js';
   import DayColumn from './DayColumn.svelte';
   import EntryEditorHost from './EntryEditorHost.svelte';
 
@@ -33,6 +41,16 @@
   }
   function dayNum(iso) {
     return new Date(iso).getDate();
+  }
+
+  // Total tracked time for a day, in the shared "h:mm:ss" format (0:00:00 when
+  // the day has no completed entries).
+  function dayTotal(iso) {
+    const min = store
+      .entriesForDay(iso)
+      .filter((e) => e.end)
+      .reduce((sum, e) => sum + entryDurationMin(e), 0);
+    return formatDuration(min);
   }
 
   // On first mount, scroll vertically to "now" and — when the week overflows
@@ -157,8 +175,11 @@
         <div class="gutter-spacer"></div>
         {#each store.visibleDays as iso (iso)}
           <div class="day-head" class:today={isToday(iso)}>
-            <span class="dow">{dayName(iso)}</span>
             <span class="dom">{dayNum(iso)}</span>
+            <div class="day-meta">
+              <span class="dow">{dayName(iso)}</span>
+              <span class="day-total">{dayTotal(iso)}</span>
+            </div>
           </div>
         {/each}
       </div>
@@ -203,15 +224,26 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: baseline;
-    justify-content: center;
+    align-items: center;
+    justify-content: flex-start;
     gap: var(--space-2);
-    padding: var(--space-2) var(--space-1);
+    padding: var(--space-2);
     border-left: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     /* Each cell needs its own background/borders because on narrow screens the
        cells overflow */
     background: var(--surface);
+  }
+  .day-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .day-total {
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .day-head .dow {
     font-size: 12px;
@@ -220,8 +252,10 @@
     letter-spacing: 0.04em;
   }
   .day-head .dom {
-    font-size: 16px;
+    flex: none;
+    font-size: 17px;
     font-weight: 600;
+    line-height: 1;
   }
   .day-head.today .dom {
     color: white;
