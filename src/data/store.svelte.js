@@ -66,10 +66,17 @@ export class AppStore {
   /**
    * Reports view range. Lives here (not in ReportsView) because the preset
    * picker renders up in the page header while the charts render in the view
-   * body — siblings that both need the same range. 'week' | 'month' | 'year' |
-   * 'custom'; the custom bounds are inclusive local days (YYYY-MM-DD).
+   * body — siblings that both need the same range. 'day' | 'week' | 'month' |
+   * 'year' | 'custom'; the custom bounds are inclusive local days (YYYY-MM-DD).
    */
   reportPreset = $state('week');
+  /**
+   * How many periods (of the current preset's unit — a day/week/month/year)
+   * away from the present the reports range sits: 0 = current, -1 = previous,
+   * +1 = next. The prev/next buttons step this; picking a preset resets it.
+   * Ignored for the custom preset, which has explicit date bounds.
+   */
+  reportOffset = $state(0);
   reportFrom = $state(toDateInput(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
   reportTo = $state(toDateInput(new Date()));
   loading = $state(false);
@@ -164,11 +171,17 @@ export class AppStore {
     const now = new Date();
     const y = now.getFullYear();
     const mo = now.getMonth();
+    // Shift the window by `reportOffset` periods of the preset's own unit.
+    const off = this.reportOffset;
     switch (this.reportPreset) {
+      case 'day': {
+        const from = addDays(now, off);
+        return { from, to: addDays(from, 1), unit: 'day' };
+      }
       case 'month':
-        return { from: new Date(y, mo, 1), to: new Date(y, mo + 1, 1), unit: 'day' };
+        return { from: new Date(y, mo + off, 1), to: new Date(y, mo + off + 1, 1), unit: 'day' };
       case 'year':
-        return { from: new Date(y, 0, 1), to: new Date(y + 1, 0, 1), unit: 'month' };
+        return { from: new Date(y + off, 0, 1), to: new Date(y + off + 1, 0, 1), unit: 'month' };
       case 'custom': {
         const from = fromDateInput(this.reportFrom);
         // The picked end day is inclusive, so the exclusive bound is the day after.
@@ -180,7 +193,7 @@ export class AppStore {
       }
       case 'week':
       default: {
-        const from = startOfWeek(now, this.weekStart);
+        const from = addDays(startOfWeek(now, this.weekStart), off * 7);
         return { from, to: addDays(from, 7), unit: 'day' };
       }
     }
@@ -468,6 +481,40 @@ export class AppStore {
     // Pure display change: every view reads from the same already-loaded week,
     // so there's no fetch (and thus no flash) when toggling day/week/list.
     this.view = view;
+  }
+
+  /** Switch the reports range preset, snapping back to the current period. */
+  setReportPreset(preset) {
+    this.reportPreset = preset;
+    this.reportOffset = 0;
+  }
+
+  /** Step the reports range one period forward/back (no-op for custom). */
+  shiftReport(delta) {
+    if (this.reportPreset === 'custom') return;
+    this.reportOffset += delta;
+  }
+
+  /**
+   * Drill the reports view into a single chart bucket: a day bar → the Day
+   * preset for that date, a month bar (Year preset) → the Month preset for
+   * that month. Offsets are measured from today's period so `reportRange`
+   * resolves back to the clicked bucket.
+   * @param {Date} bucketStart start of the clicked bucket
+   * @param {string} unit the bucket's granularity ('day' | 'month')
+   */
+  drillReport(bucketStart, unit) {
+    const now = new Date();
+    if (unit === 'month') {
+      this.reportPreset = 'month';
+      this.reportOffset =
+        (bucketStart.getFullYear() - now.getFullYear()) * 12 + (bucketStart.getMonth() - now.getMonth());
+    } else {
+      this.reportPreset = 'day';
+      this.reportOffset = Math.round(
+        (startOfDay(bucketStart).getTime() - startOfDay(now).getTime()) / DAY_MS,
+      );
+    }
   }
 
   /** Step forward/back by one view-unit (a day, or a week for week/list). */

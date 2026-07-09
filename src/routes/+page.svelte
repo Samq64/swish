@@ -23,6 +23,7 @@
   // arbitrary windows are covered by Custom). State lives on the store so the
   // charts in ReportsView read the same range this picker sets.
   const REPORT_PRESETS = [
+    { key: 'day', label: 'Day' },
     { key: 'week', label: 'Week' },
     { key: 'month', label: 'Month' },
     { key: 'year', label: 'Year' },
@@ -37,6 +38,12 @@
   // label. Shown for the fixed presets; Custom shows its own date pickers instead.
   let reportRangeLabel = $derived.by(() => {
     const { from, to } = store.reportRange;
+    if (store.reportPreset === 'day')
+      return from.toLocaleDateString(undefined, {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      });
     if (store.reportPreset === 'year') return String(from.getFullYear());
     if (store.reportPreset === 'month')
       return from.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -214,7 +221,7 @@
                   role="option"
                   aria-selected={current}
                   onclick={() => {
-                    store.reportPreset = p.key;
+                    store.setReportPreset(p.key);
                     rangeOpen = false;
                   }}
                 >
@@ -252,7 +259,13 @@
         </div>
 
         {#if store.reportPreset !== 'custom'}
+          <button class="nav-btn" aria-label="Previous" onclick={() => store.shiftReport(-1)}>
+            <Icon name="chevron-left" />
+          </button>
           <h2 class="range-label">{reportRangeLabel}</h2>
+          <button class="nav-btn" aria-label="Next" onclick={() => store.shiftReport(1)}>
+            <Icon name="chevron-right" />
+          </button>
         {/if}
       </div>
     {:else}

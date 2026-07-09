@@ -25,6 +25,13 @@
   let range = $derived(store.reportRange);
 
   /**
+   * The Day preset reports on a single day: the bar chart degenerates to one
+   * bar and "avg / day" is identical to the total. So we swap the chart out for
+   * the project/notes table and drop the redundant average tile.
+   */
+  let isDay = $derived(store.reportPreset === 'day');
+
+  /**
    * Index of the chart bar (day/month) the pointer is over, or null. While set,
    * the stats, breakdown and table scope down to just that bucket so you can
    * inspect a single day without changing the range; the bar chart itself stays
@@ -243,15 +250,17 @@
 
 <div class="reports fill-col">
   <div class="scroll">
-    <div class="stats">
+    <div class="stats" class:two={isDay}>
       <div class="stat">
         <span class="stat-label">Total tracked</span>
         <span class="stat-value">{formatDuration(totalMin)}</span>
       </div>
-      <div class="stat">
-        <span class="stat-label">Avg / day</span>
-        <span class="stat-value">{formatDuration(totalMin / dayCount)}</span>
-      </div>
+      {#if !isDay}
+        <div class="stat">
+          <span class="stat-label">Avg / day</span>
+          <span class="stat-value">{formatDuration(totalMin / dayCount)}</span>
+        </div>
+      {/if}
       <div class="stat">
         <span class="stat-label">Entries</span>
         <span class="stat-value">{completed.length}</span>
@@ -264,89 +273,104 @@
       </p>
     {:else}
       <div class="cards">
-        <section class="card chart-card">
-          <h3>Tracked time</h3>
-          <div class="chart" style="--bar-count: {buckets.length}">
-            <div class="y-axis">
-              {#each axis.ticks as t (t)}
-                <span class="y-tick" style:bottom="{(t / axis.max) * 100}%">
-                  {axisLabel(t)}
-                </span>
-              {/each}
-            </div>
-
-            <div class="plot">
-              <div class="gridlines" aria-hidden="true">
+        {#if isDay}
+          <!-- A single day's bar chart says nothing the table doesn't; show the
+             project/notes breakdown in the chart's place instead. -->
+          {@render projectTable()}
+        {:else}
+          <section class="card chart-card">
+            <h3>Tracked time</h3>
+            <div class="chart" style="--bar-count: {buckets.length}">
+              <div class="y-axis">
                 {#each axis.ticks as t (t)}
-                  <div class="gridline" style:bottom="{(t / axis.max) * 100}%"></div>
+                  <span class="y-tick" style:bottom="{(t / axis.max) * 100}%">
+                    {axisLabel(t)}
+                  </span>
                 {/each}
               </div>
-              <div
-                class="bars"
-                class:focusing={hoveredIdx != null}
-                onmouseleave={() => (hoveredIdx = null)}
-                role="group"
-                aria-label="Tracked time per day; hover a bar to see that day's stats"
-              >
-                {#each buckets as b, i (b.start.getTime())}
+
+              <div class="plot">
+                <div class="gridlines" aria-hidden="true">
+                  {#each axis.ticks as t (t)}
+                    <div class="gridline" style:bottom="{(t / axis.max) * 100}%"></div>
+                  {/each}
+                </div>
+                <div
+                  class="bars"
+                  class:focusing={hoveredIdx != null}
+                  onmouseleave={() => (hoveredIdx = null)}
+                  role="group"
+                  aria-label="Tracked time per day; hover a bar to see that day's stats"
+                >
+                  {#each buckets as b, i (b.start.getTime())}
+                    <div
+                      class="bar-col"
+                      class:hovered={hoveredIdx === i}
+                      role="button"
+                      tabindex="0"
+                      aria-label="{b.start.toLocaleDateString(undefined, {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                      })} · {formatDuration(b.min)} · view {range.unit === 'month'
+                        ? 'month'
+                        : 'day'}"
+                      onmouseenter={() => (hoveredIdx = i)}
+                      onfocus={() => (hoveredIdx = i)}
+                      onblur={() => (hoveredIdx = null)}
+                      onclick={() => store.drillReport(b.start, range.unit)}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          store.drillReport(b.start, range.unit);
+                        }
+                      }}
+                    >
+                      {#if b.min > 0}
+                        <div class="bar-fill" style:height="{(b.min / axis.max) * 100}%"></div>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+
+                {#if hoveredDay}
                   <div
-                    class="bar-col"
-                    class:hovered={hoveredIdx === i}
-                    role="button"
-                    tabindex="0"
-                    aria-label="{b.start.toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                    })} · {formatDuration(b.min)}"
-                    onmouseenter={() => (hoveredIdx = i)}
-                    onfocus={() => (hoveredIdx = i)}
-                    onblur={() => (hoveredIdx = null)}
+                    class="bar-tip"
+                    class:flip={(hoveredIdx ?? 0) > buckets.length / 2}
+                    style:left="{(((hoveredIdx ?? 0) + 0.5) / buckets.length) * 100}%"
+                    style:bottom="{hoveredDay.heightPct}%"
                   >
-                    {#if b.min > 0}
-                      <div class="bar-fill" style:height="{(b.min / axis.max) * 100}%"></div>
+                    <div class="tip-when">{hoveredDay.label}</div>
+                    <div class="tip-total">
+                      {formatDuration(hoveredDay.min)} · {hoveredDay.count}
+                      {hoveredDay.count === 1 ? 'entry' : 'entries'}
+                    </div>
+                    {#if hoveredDay.projects.length}
+                      <ul class="tip-projects">
+                        {#each hoveredDay.projects as p (p.key)}
+                          <li>
+                            <span class="legend-dot" style:background={p.color}></span>
+                            <span class="tip-name">{p.name}</span>
+                            <span class="tip-dur">{formatDuration(p.min)}</span>
+                          </li>
+                        {/each}
+                        {#if hoveredDay.more}
+                          <li class="tip-more">+{hoveredDay.more} more</li>
+                        {/if}
+                      </ul>
                     {/if}
                   </div>
-                {/each}
+                {/if}
               </div>
 
-              {#if hoveredDay}
-                <div
-                  class="bar-tip"
-                  class:flip={(hoveredIdx ?? 0) > buckets.length / 2}
-                  style:left="{(((hoveredIdx ?? 0) + 0.5) / buckets.length) * 100}%"
-                  style:bottom="{hoveredDay.heightPct}%"
-                >
-                  <div class="tip-when">{hoveredDay.label}</div>
-                  <div class="tip-total">
-                    {formatDuration(hoveredDay.min)} · {hoveredDay.count}
-                    {hoveredDay.count === 1 ? 'entry' : 'entries'}
-                  </div>
-                  {#if hoveredDay.projects.length}
-                    <ul class="tip-projects">
-                      {#each hoveredDay.projects as p (p.key)}
-                        <li>
-                          <span class="legend-dot" style:background={p.color}></span>
-                          <span class="tip-name">{p.name}</span>
-                          <span class="tip-dur">{formatDuration(p.min)}</span>
-                        </li>
-                      {/each}
-                      {#if hoveredDay.more}
-                        <li class="tip-more">+{hoveredDay.more} more</li>
-                      {/if}
-                    </ul>
-                  {/if}
-                </div>
-              {/if}
+              <div class="x-axis">
+                {#each buckets as b, i (b.start.getTime())}
+                  <span class="x-tick">{barLabel(b, i)}</span>
+                {/each}
+              </div>
             </div>
-
-            <div class="x-axis">
-              {#each buckets as b, i (b.start.getTime())}
-                <span class="x-tick">{barLabel(b, i)}</span>
-              {/each}
-            </div>
-          </div>
-        </section>
+          </section>
+        {/if}
 
         <section class="card breakdown-card">
           <h3>By project</h3>
@@ -383,34 +407,40 @@
         </section>
       </div>
 
-      <section class="card table-card">
-        <h3>By project &amp; notes</h3>
-        <div class="table-scroll">
-          <table class="summary">
-            <thead>
-              <tr>
-                <th class="col-project">Project</th>
-                <th class="col-duration">Duration</th>
-                <th class="col-notes">Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each projectRows as p (p.key)}
+      {#snippet projectTable()}
+        <section class="card table-card">
+          <h3>By project &amp; notes</h3>
+          <div class="table-scroll">
+            <table class="summary">
+              <thead>
                 <tr>
-                  <td class="col-project">
-                    <span class="project-cell">
-                      <span class="legend-dot" style:background={p.color}></span>
-                      <span class="cell-name">{p.name}</span>
-                    </span>
-                  </td>
-                  <td class="col-duration">{formatDuration(p.min)}</td>
-                  <td class="col-notes">{p.notes || '—'}</td>
+                  <th class="col-project">Project</th>
+                  <th class="col-duration">Duration</th>
+                  <th class="col-notes">Notes</th>
                 </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody>
+                {#each projectRows as p (p.key)}
+                  <tr>
+                    <td class="col-project">
+                      <span class="project-cell">
+                        <span class="legend-dot" style:background={p.color}></span>
+                        <span class="cell-name">{p.name}</span>
+                      </span>
+                    </td>
+                    <td class="col-duration">{formatDuration(p.min)}</td>
+                    <td class="col-notes">{p.notes || '—'}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      {/snippet}
+
+      {#if !isDay}
+        {@render projectTable()}
+      {/if}
     {/if}
   </div>
 </div>
@@ -433,6 +463,10 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: var(--space-4);
+  }
+  /* Day view merges the redundant total/avg into a single tile, leaving two. */
+  .stats.two {
+    grid-template-columns: repeat(2, 1fr);
   }
   .stat {
     display: flex;
