@@ -5,6 +5,7 @@
   import { createLocalRepository, readGuestBootstrap } from '../data/localRepository.js';
   import { formatDuration } from '../lib/time.js';
   import { entryDurationMin } from '../lib/entries.js';
+  import { entriesToCsv } from '../lib/csv.js';
   import { clickOutside } from '../lib/actions.js';
   import Icon from '../lib/Icon.svelte';
   import TimerBar from '../components/TimerBar.svelte';
@@ -53,6 +54,36 @@
       ? `${mo(from)} ${from.getDate()} – ${last.getDate()}`
       : `${mo(from)} ${from.getDate()} – ${mo(last)} ${last.getDate()}`;
   });
+
+  // Download the current report range as CSV (one row per entry). Fetched
+  // fresh rather than lifted out of ReportsView, so the export always covers
+  // the whole range regardless of what the charts are hovering/scoped to.
+  let exporting = $state(false);
+  async function exportReportCsv() {
+    if (exporting) return;
+    exporting = true;
+    try {
+      const { from, to } = store.reportRange;
+      const rows = await store.queryEntries({ from: from.toISOString(), to: to.toISOString() });
+      const csv = entriesToCsv(rows, store);
+      // BOM so Excel opens it as UTF-8 (project names/notes may be non-ASCII).
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const ymd = (d) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD, local
+      const last = new Date(to.getTime() - 1);
+      const ws = (store.currentWorkspace?.name || 'swish').replace(/[^\w-]+/g, '-').toLowerCase();
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        ymd(from) === ymd(last)
+          ? `${ws}-${ymd(from)}.csv`
+          : `${ws}-${ymd(from)}-to-${ymd(last)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      exporting = false;
+    }
+  }
 
   let { data } = $props();
   // One-time seed. For a real account the bootstrap comes from the server load;
@@ -267,6 +298,16 @@
             <Icon name="chevron-right" />
           </button>
         {/if}
+
+        <button
+          class="nav-btn export-btn"
+          disabled={exporting}
+          title="Download this range's entries as CSV"
+          onclick={exportReportCsv}
+        >
+          <Icon name="download" size={16} />
+          {exporting ? 'Exporting…' : 'Export CSV'}
+        </button>
       </div>
     {:else}
       <div class="nav-left">
@@ -434,6 +475,15 @@
   }
   .nav-btn:hover {
     background: var(--bg);
+  }
+  .export-btn {
+    gap: var(--space-2);
+    margin-left: var(--space-2);
+    white-space: nowrap;
+  }
+  .export-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
   .date-input {
     background: var(--surface);
